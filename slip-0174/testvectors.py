@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # Requires: base58, cryptography, dilithium-py (ML-DSA), SLH-DSA (slhdsa).
-# No Falcon test vectors are generated: FIPS 206 defines no seeded KeyGen.
 
 import hashlib
 import hmac
@@ -21,8 +20,7 @@ privdev = 0x80000000
 ML_DSA = {'ML-DSA-44': ML_DSA_44, 'ML-DSA-65': ML_DSA_65, 'ML-DSA-87': ML_DSA_87}
 SLH_DSA = {'SLH-DSA-%s-%s' % (h, s): getattr(slhdsa, '%s_%s' % (h.lower(), s))
            for h in ('SHA2', 'SHAKE') for s in ('128s', '128f', '192s', '192f', '256s', '256f')}
-FALCON = ('Falcon-512', 'Falcon-1024')
-PQ_CURVES = list(ML_DSA) + list(SLH_DSA) + list(FALCON)
+PQ_CURVES = list(ML_DSA) + list(SLH_DSA)
 BYTE_CURVES = ('ed25519', 'curve25519') + tuple(PQ_CURVES)
 
 def seed_length(name):
@@ -43,7 +41,7 @@ def keygen_seed(name, private_key):
     return out[:length]
 
 def pq_keypair(name, z):
-    # (public key, private key) from key generation seed z, or None for Falcon.
+    # (public key, private key) from key generation seed z.
     if name in ML_DSA:
         return ML_DSA[name]._keygen_internal(z)
     if name in SLH_DSA:
@@ -53,12 +51,10 @@ def pq_keypair(name, z):
         sk_seed, sk_prf, pk_seed = z[:n], z[n:2*n], z[2*n:]
         root = XMSS(par).node(sk_seed, 0, par.h_m, pk_seed, Address(par.d - 1, 0))
         return (pk_seed + root, sk_seed + sk_prf + pk_seed + root)
-    # Falcon: FIPS 206 defines no seeded KeyGen, so no public key is given.
-    return None
+    raise Exception('unsupported algorithm: ' + name)
 
 def pq_publickey(name, private_key):
-    kp = pq_keypair(name, keygen_seed(name, private_key))
-    return kp[0] if kp else None
+    return pq_keypair(name, keygen_seed(name, private_key))[0]
 
 # mode 0 - compatible with BIP32 private derivation
 def seed2hdnode(seed, curve, modifier, curve_order):
@@ -159,12 +155,12 @@ def show_testvector(name, curvename, seedhex, derivationpath):
     pq = curve in PQ_CURVES
     def show_node(path, fpr, k, c, p):
         print('* Chain ' + path)
-        print('  * fingerprint: ' + ('n/a' if p is None else fpr.hex()))
+        print('  * fingerprint: ' + fpr.hex())
         print('  * chain code: ' + c.hex())
         print('  * private: ' + k.hex())
         if pq:
             print('  * key seed: ' + keygen_seed(curve, k).hex())
-            print('  * public (SHA-256): ' + ('n/a' if p is None else hashlib.sha256(p).hexdigest()))
+            print('  * public (SHA-256): ' + hashlib.sha256(p).hexdigest())
         else:
             print('  * public: ' + p.hex())
     path = 'm'
@@ -178,7 +174,7 @@ def show_testvector(name, curvename, seedhex, derivationpath):
         if curve in BYTE_CURVES:
             # no public derivation for byte-sequence curves
             i = i | privdev
-        fpr = fingerprint(p) if p is not None else None
+        fpr = fingerprint(p)
         depth = depth + 1
         path = path + "/" + str(i & (privdev-1))
         if ((i & privdev) != 0):
@@ -214,7 +210,6 @@ if __name__ == '__main__':
                      [])
 
     # Algorithms with large public keys: shorter paths, public key hashed.
-    # Falcon is omitted since its key generation is not reproducible.
     vector_curves = list(ML_DSA) + list(SLH_DSA)
     show_testvectors("Test vector 1", vector_curves,
                      '000102030405060708090a0b0c0d0e0f',
